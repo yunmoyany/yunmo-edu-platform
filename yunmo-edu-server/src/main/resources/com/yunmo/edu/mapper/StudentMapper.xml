@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- ============================================================
+     StudentMapper.xml · MyBatis Plus 改造版
+     【删除的标签】
+       - insert    : 由 BaseMapper.insert 接管(自增主键回填由 id-type:auto 处理)
+       - update    : 由 BaseMapper.updateById 接管(自动只更新非 null 字段)
+       - deleteByIds: 由 Service 层 LambdaQueryWrapper.in + delete 接管
+     【保留的标签】 联表 / SQL自增 / 统计
+       - selectPage  : 分页联表带班级名(改自原 list)
+       - getById     : 联表带班级名
+       - updateViolation : violation_count+1 自增,无法用 Wrapper 表达
+       - countStudentDegreeData / countStudentCountData : 统计
+     ============================================================ -->
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yunmo.edu.mapper.StudentMapper">
+
+    <!-- ========== 分页查询学员列表(联表带班级名) ==========
+         selectPage(IPage page, @Param queryParam StudentQueryParam) -->
+    <select id="selectPage" resultType="com.yunmo.edu.pojo.Student">
+        <!-- 别名 clazzName 对应 Student 的 @TableField(exist=false) 字段(表里没有该列) -->
+        SELECT s.*, c.name AS clazzName
+        FROM student s
+        LEFT JOIN clazz c ON s.clazz_id = c.id
+        <!-- <where> 自动去掉第一个多余 AND -->
+        <where>
+            <!-- 姓名模糊 -->
+            <if test="queryParam.name != null and queryParam.name != ''">
+                AND s.name LIKE CONCAT('%', #{queryParam.name}, '%')
+            </if>
+            <!-- 学历精确 -->
+            <if test="queryParam.degree != null">
+                AND s.degree = #{queryParam.degree}
+            </if>
+            <!-- 班级精确 -->
+            <if test="queryParam.clazzId != null">
+                AND s.clazz_id = #{queryParam.clazzId}
+            </if>
+        </where>
+        ORDER BY s.update_time DESC
+    </select>
+
+    <!-- ========== 按ID查询学员(联表带班级名, 编辑回显) ========== -->
+    <!-- StudentServiceImpl 覆写父类 getById(Serializable) 后走的就是这条 SQL -->
+    <select id="getById" resultType="com.yunmo.edu.pojo.Student">
+        SELECT s.*, c.name AS clazzName
+        FROM student s
+        LEFT JOIN clazz c ON s.clazz_id = c.id
+        WHERE s.id = #{id}
+    </select>
+
+    <!-- ========== 记一次违纪: 次数+1、分数累加 ==========
+         注意: 这种"列值自增"用 LambdaUpdateWrapper 很难表达
+         (Wrapper 的 set 是固定值, 不能 setSql), 所以保留 XML -->
+    <!-- violation_count = violation_count + 1 由数据库原子执行,天然并发安全 -->
+    <update id="updateViolation">
+        UPDATE student
+        SET violation_count = violation_count + 1,
+            violation_score = violation_score + #{score},
+            update_time = NOW()
+        WHERE id = #{id}
+    </update>
+
+    <!-- ========== 统计学员学历分布 ========== -->
+    <!-- 返回 [{name=学历名, value=人数}],degree 1~6 在 SQL 里翻译成中文 -->
+    <select id="countStudentDegreeData" resultType="java.util.Map">
+        select
+            (case when degree = 1 then '初中'
+                  when degree = 2 then '高中'
+                  when degree = 3 then '大专'
+                  when degree = 4 then '本科'
+                  when degree = 5 then '硕士'
+                  when degree = 6 then '博士'
+                  else '其他' end) name,
+            count(*) value
+        from student
+        group by degree
+    </select>
+
+    <!-- ========== 统计各班学员人数(未分班的归'未分班') ========== -->
+    <!-- 返回 [{name=班级名, value=人数}],ReportServiceImpl 再拆成 clazzList + dataList -->
+    <select id="countStudentCountData" resultType="java.util.Map">
+        select
+            <!-- ifnull:学员没分班(clazz_id 为空)时归入"未分班" -->
+            ifnull(c.name, '未分班') name,
+            count(s.id) value
+        from student s
+        left join clazz c on s.clazz_id = c.id
+        group by c.name
+        <!-- 升序:图表按人数从小到大排列 -->
+        order by value asc
+    </select>
+
+</mapper>

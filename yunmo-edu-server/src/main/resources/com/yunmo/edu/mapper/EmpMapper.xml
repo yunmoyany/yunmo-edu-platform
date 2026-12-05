@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- ============================================================
+     EmpMapper.xml · MyBatis Plus 改造版
+     【删除的标签】
+       - insert  : 原 @Insert 注解 + XML -> 由 BaseMapper.insert 接管
+       - updateById : 原来用 <set> 动态更新 -> 改由 BaseMapper.updateById
+                      (MP 自动只更新非 null 字段,效果等同)
+       - deleteByIds : 原来 foreach 批量删 -> 改由 Service 层
+                      delete(new LambdaQueryWrapper<>.in(Emp::getId, ids))
+     【保留的标签】 全部是联表 / resultMap / 统计 / 特定需求 SQL
+       - selectPage : 联表带部门名 + 动态条件(改自原 list)
+       - getById    : 联表带工作经历(resultMap + collection)
+       - countEmpJobData / countEmpGenderData / countEmpDeptData : 统计
+     ============================================================ -->
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yunmo.edu.mapper.EmpMapper">
+
+    <!-- ========== 分页查询员工列表(联表带部门名) ==========
+         selectPage(IPage page, @Param empQueryParam EmpQueryParam)
+         第一个参数 IPage -> MP 插件自动拼 LIMIT + COUNT -->
+    <select id="selectPage" resultType="com.yunmo.edu.pojo.Emp">
+        <!-- 别名 deptName 对应 Emp 实体里 @TableField(exist=false) 的 deptName 属性;
+             left join:员工可能没分配部门,用左连接保证员工行不会丢 -->
+        select e.*, d.name deptName
+        from emp e
+        left join dept d on e.dept_id = d.id
+        <!-- <where> 标签会自动去掉第一个多余的条件连接词(and/or) -->
+        <where>
+            <!-- 姓名模糊查询 -->
+            <if test="empQueryParam.name != null and empQueryParam.name != ''">
+                e.name like concat('%', #{empQueryParam.name}, '%')
+            </if>
+            <!-- 性别精确查询 -->
+            <if test="empQueryParam.gender != null">
+                and e.gender = #{empQueryParam.gender}
+            </if>
+            <!-- 入职时间范围查询 -->
+            <if test="empQueryParam.begin != null and empQueryParam.end != null">
+                and e.entry_date between #{empQueryParam.begin} and #{empQueryParam.end}
+            </if>
+        </where>
+        <!-- 最近修改的排最前(与列表页展示习惯一致) -->
+        order by e.update_time desc
+    </select>
+
+    <!-- 定义 ResultMap: 把 emp 表列 + emp_expr 表工作经历封装进 Emp 对象 -->
+    <!-- column = 查询结果的列名(下方 getById 里对 emp_expr 的列都起了 ee_ 前缀别名),
+         property = Emp / EmpExpr 实体的属性名 -->
+    <resultMap id="empResultMap" type="com.yunmo.edu.pojo.Emp">
+        <id column="id" property="id"/>
+        <result column="username" property="username"/>
+        <result column="password" property="password"/>
+        <result column="name" property="name"/>
+        <result column="gender" property="gender"/>
+        <result column="phone" property="phone"/>
+        <result column="job" property="job"/>
+        <result column="salary" property="salary"/>
+        <result column="image" property="image"/>
+        <result column="entry_date" property="entryDate"/>
+        <result column="dept_id" property="deptId"/>
+        <result column="create_time" property="createTime"/>
+        <result column="update_time" property="updateTime"/>
+        <!-- 封装工作经历信息(一对多,ofType 指定集合元素类型) -->
+        <collection property="exprList" ofType="com.yunmo.edu.pojo.EmpExpr">
+            <id column="ee_id" property="id"/>
+            <result column="ee_empid" property="empId"/>
+            <result column="ee_begin" property="begin"/>
+            <result column="ee_end" property="end"/>
+            <result column="ee_company" property="company"/>
+            <result column="ee_job" property="job"/>
+        </collection>
+    </resultMap>
+
+    <!-- ========== 按ID查询员工 + 工作经历(联表) ========== -->
+    <!-- 一对多场景:一条 emp 记录 join 出 N 条 emp_expr,
+         用上面的 resultMap + collection 自动合并成一个 Emp(内含 exprList) -->
+    <select id="getById" resultMap="empResultMap">
+        select
+            e.* ,
+            <!-- 工作经历的列统一加 ee_ 前缀别名,避免与 emp 的 id/name 等列冲突 -->
+            ee.id ee_id,
+            ee.emp_id ee_empid,
+            ee.begin ee_begin,
+            ee.end ee_end,
+            ee.company ee_company,
+            ee.job ee_job
+        from emp e left join emp_expr ee on e.id = ee.emp_id
+        where e.id = #{id}
+    </select>
+
+    <!-- ========== 统计员工职位人数(分组合计) ========== -->
+    <!-- 返回 [{pos=职位名, num=人数}],由 ReportServiceImpl 拆成两个数组给 ECharts -->
+    <select id="countEmpJobData" resultType="java.util.Map">
+        select
+            <!-- case when 把 job 枚举翻译成中文;各职位单独分组统计 -->
+            (case when job=1 then '班主任'
+                  when job=2 then '讲师'
+                  when job=3 then '学工主管'
+                  when job=4 then '教研主管'
+                  when job=5 then '咨询师'
+                  else '其他' end) pos,
+            count(*) num
+        <!-- order by num 是升序:柱状图要求"数值大的柱子靠后" -->
+        from emp group by job order by num
+    </select>
+
+    <!-- ========== 统计员工性别人数 ========== -->
+    <!-- 返回 [{name=男性员工/女性员工, value=人数}] -->
+    <select id="countEmpGenderData" resultType="java.util.Map">
+        select
+            <!-- if 函数把 gender(1/2)翻译成中文标签 -->
+            if(gender = 1, '男性员工', '女性员工') name,
+            count(*) value
+        from emp group by gender
+    </select>
+
+    <!-- ========== 统计各部门员工人数(左连接:无部门的算'未分配') ========== -->
+    <select id="countEmpDeptData" resultType="java.util.Map">
+        select
+            <!-- ifnull:员工没部门(或部门被删)时归入"未分配",保证图表不缺块 -->
+            ifnull(d.name, '未分配') name,
+            count(e.id) value
+        from emp e
+        left join dept d on e.dept_id = d.id
+        group by d.name
+        <!-- 升序:柱状图/饼图按人数从小到大排列 -->
+        order by value asc
+    </select>
+
+</mapper>
