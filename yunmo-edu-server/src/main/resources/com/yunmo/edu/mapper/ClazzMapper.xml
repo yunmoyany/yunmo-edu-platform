@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- ============================================================
+     ClazzMapper.xml · MyBatis Plus 改造版
+     【废弃的标签】insert / deleteById / update 已删除
+     —— 这三个是单表操作,MyBatis Plus 的 BaseMapper 已自动生成:
+        insert  -> BaseMapper.insert(Clazz)
+        delete  -> BaseMapper.deleteById(id)
+        update  -> BaseMapper.updateById(Clazz)
+     【保留的标签】selectPage / getById / findAll —— 因联表查询才保留
+     ============================================================ -->
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yunmo.edu.mapper.ClazzMapper">
+
+    <!-- ========== 分页查询班级列表(联表) ==========
+         selectPage(IPage page, ClazzQueryParam queryParam)
+         注意:方法第一个参数是 IPage 时,MP 分页插件会自动给这条 SQL
+         拼接 LIMIT,并生成一条 COUNT 查询 —— 不需要再手写 count -->
+    <select id="selectPage" resultType="com.yunmo.edu.pojo.Clazz">
+        <!-- c.*:班级表全部列;别名 masterName 对应 Clazz 的 @TableField(exist=false) 字段 -->
+        SELECT c.*,
+               e.name AS masterName,          <!-- 联表: 班主任姓名 -->
+               <!-- 开班状态: 用 CASE 根据当前日期计算 -->
+               <!-- CURDATE() 是数据库当天日期;状态不落库,每次查询现算,永远与日期一致 -->
+               CASE
+                   WHEN c.begin_date > CURDATE() THEN '未开班'
+                   WHEN c.end_date &lt; CURDATE() THEN '已结课'
+                   ELSE '已开班'
+               END AS status
+        FROM clazz c
+        LEFT JOIN emp e ON c.master_id = e.id
+        <!-- <where> 自动处理第一个条件的 AND 前缀 -->
+        <where>
+            <!-- 按班级名称模糊查询(条件不为空才拼接) -->
+            <if test="queryParam.name != null and queryParam.name != ''">
+                AND c.name LIKE CONCAT('%', #{queryParam.name}, '%')
+            </if>
+            <!-- 按结课时间范围: 起始日期 >= -->
+            <if test="queryParam.begin != null">
+                AND c.end_date &gt;= #{queryParam.begin}
+            </if>
+            <!-- 按结课时间范围: 结束日期 <= -->
+            <if test="queryParam.end != null">
+                AND c.begin_date &lt;= #{queryParam.end}
+            </if>
+        </where>
+        ORDER BY c.update_time DESC
+    </select>
+
+    <!-- ========== 按ID查询班级详情(联表带班主任姓名,编辑回显用) ========== -->
+    <!-- ClazzServiceImpl 覆写父类 getById(Serializable) 后走的就是这条 SQL -->
+    <select id="getById" resultType="com.yunmo.edu.pojo.Clazz">
+        SELECT c.*, e.name AS masterName
+        FROM clazz c
+        LEFT JOIN emp e ON c.master_id = e.id
+        WHERE c.id = #{id}
+    </select>
+
+    <!-- ========== 查询所有班级(下拉框用,联表带班主任姓名) ========== -->
+    <select id="findAll" resultType="com.yunmo.edu.pojo.Clazz">
+        <!-- 下拉框需要展示"班主任"名字,所以必须联表,不能只用 BaseMapper.selectList -->
+        SELECT c.*, e.name AS masterName
+        FROM clazz c
+        LEFT JOIN emp e ON c.master_id = e.id
+        ORDER BY c.update_time DESC
+    </select>
+
+</mapper>

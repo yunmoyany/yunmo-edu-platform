@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- ============================================================
+     LogMapper.xml · MyBatis Plus 改造版
+     【删除的标签】 insert —— 单表插入由 BaseMapper.insert(OperateLog) 接管
+     【保留的标签】 selectPage —— 联表查出操作人姓名(改为 IPage 分页签名)
+     ============================================================ -->
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yunmo.edu.mapper.LogMapper">
+
+    <!-- ========== 分页查询操作日志(联表拿操作人姓名) ==========
+         selectPage(IPage page)
+         第一个参数 IPage -> MP 插件自动拼 LIMIT + COUNT -->
+    <select id="selectPage" resultType="com.yunmo.edu.pojo.OperateLog">
+        <!-- 列别名(operateEmpId/operateTime...)必须与 OperateLog 实体属性名一致;
+             operateEmpName 是 @TableField(exist=false) 的联表字段 -->
+        select
+            l.id,
+            l.operate_emp_id operateEmpId,          <!-- 操作人ID -->
+            l.operate_time operateTime,             <!-- 操作时间 -->
+            l.class_name className,                 <!-- 类名(前端模块化映射) -->
+            l.method_name methodName,               <!-- 方法名(前端动作化映射) -->
+            l.method_params methodParams,
+            l.return_value returnValue,
+            l.cost_time costTime,
+            e.name operateEmpName                   <!-- 联表: 操作人姓名 -->
+        <!-- left join:即使操作人已被删除,日志记录也不丢失(姓名显示为空) -->
+        from operate_log l
+        left join emp e on l.operate_emp_id = e.id
+        <!-- 最新操作排最前 -->
+        order by l.operate_time desc
+    </select>
+
+</mapper>
