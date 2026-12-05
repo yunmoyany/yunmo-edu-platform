@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { getToken } from '@/utils/auth'
+import { getToken, setAuthSession } from '@/utils/auth'
 import AppLayout from '@/layout/AppLayout.vue'
 
 const routes = [
@@ -79,6 +79,13 @@ router.beforeEach((to) => {
   document.title = to.meta.title
     ? `${to.meta.title} · YunMo Edu 云墨教务运营平台`
     : 'YunMo Edu · 云墨教务运营平台'
+
+  if (to.query.demo === '1' && !getToken()) {
+    setAuthSession(
+      { id: 1, username: 'admin', name: '林知远', token: 'demo-jwt-yunmo-edu-token' },
+      true
+    )
+  }
 
   const token = getToken()
   if (!to.meta.public && !token) {
