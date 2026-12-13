@@ -16,6 +16,7 @@ import com.yunmo.edu.pojo.Clazz;
 import com.yunmo.edu.pojo.ClazzQueryParam;
 import com.yunmo.edu.pojo.PageResult;
 import com.yunmo.edu.service.ClazzService;
+import com.yunmo.edu.utils.PageUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -58,9 +59,12 @@ public class ClazzServiceImpl extends ServiceImpl<ClazzMapper, Clazz> implements
     @Override
     public PageResult<Clazz> page(ClazzQueryParam queryParam) {
         // ========== 【改造核心】MP 分页 ==========
-        // 1. 创建分页对象(页码 + 每页条数)
+        // 2. 创建分页对象(页码 + 每页条数)
         //    (PaginationInnerInterceptor 自动拼 LIMIT + COUNT)
-        Page<Clazz> page = new Page<>(queryParam.getPage(), queryParam.getPageSize());
+        //    【安全加固】边界夹紧:page>=1、1<=pageSize<=100
+        Page<Clazz> page = new Page<>(
+                PageUtils.normalizePage(queryParam.getPage()),
+                PageUtils.normalizePageSize(queryParam.getPageSize()));
 
         // 2. 调用 Mapper 联表分页查询(IPage 触发插件)
         IPage<Clazz> result = clazzMapper.selectPage(page, queryParam);

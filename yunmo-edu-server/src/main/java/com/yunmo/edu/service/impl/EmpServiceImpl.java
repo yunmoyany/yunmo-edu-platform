@@ -22,6 +22,8 @@ import com.yunmo.edu.service.EmpExprService;
 import com.yunmo.edu.service.EmpLogService;
 import com.yunmo.edu.service.EmpService;
 import com.yunmo.edu.utils.JwtUtils;
+import com.yunmo.edu.utils.PageUtils;
+import com.yunmo.edu.utils.PasswordUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -69,7 +71,11 @@ public class EmpServiceImpl extends ServiceImpl<EmpMapper, Emp> implements EmpSe
     public PageResult<Emp> page(EmpQueryParam empQueryParam) {
         // ========== 【改造核心1】PageHelper -> MP 分页 ==========
         // 1. 创建分页对象(页码 + 每页条数)
-        Page<Emp> page = new Page<>(empQueryParam.getPage(), empQueryParam.getPageSize());
+        // 【安全加固】边界夹紧:page>=1、1<=pageSize<=100,
+        //            防止 page=0 / pageSize=1000000 这类参数拖垮数据库或绕过业务分页
+        Page<Emp> page = new Page<>(
+                PageUtils.normalizePage(empQueryParam.getPage()),
+                PageUtils.normalizePageSize(empQueryParam.getPageSize()));
 
         // 2. 调用 XML 里的 selectPage 联表查询(IPage 自动分页)
         IPage<Emp> result = empMapper.selectPage(page, empQueryParam);
@@ -94,6 +100,10 @@ public class EmpServiceImpl extends ServiceImpl<EmpMapper, Emp> implements EmpSe
             // 1. 补全时间,调用 super.save() 插入(千万不能 this.save()!)
             emp.setCreateTime(LocalDateTime.now());
             emp.setUpdateTime(LocalDateTime.now());
+            // 【安全加固】密码统一哈希后入库:
+            //   前端新增表单不传密码 -> encodeOrDefault 按默认初始密码 123456 哈希;
+            //   即便传了明文,也一律哈希 —— 库里永不出现明文密码。
+            emp.setPassword(PasswordUtils.encodeOrDefault(emp.getPassword()));
             super.save(emp);
 
             // 2. 保存工作经历:先补 empId,再批量插入
@@ -107,6 +117,7 @@ public class EmpServiceImpl extends ServiceImpl<EmpMapper, Emp> implements EmpSe
             // 记录操作日志(无论如何执行,事务独立)
             // 说明:EmpLogServiceImpl.insertLog 标了 REQUIRES_NEW,
             //       所以即使上面的业务事务回滚,这条日志也会单独提交
+            // 【脱敏】Emp 已加 @ToString(exclude = "password"),这里的 toString 不会带出密码
             EmpLog empLog = new EmpLog(null, LocalDateTime.now(), "新增员工:" + emp);
             empLogService.insertLog(empLog);
         }
@@ -145,6 +156,13 @@ public class EmpServiceImpl extends ServiceImpl<EmpMapper, Emp> implements EmpSe
     @Transactional(rollbackFor = Exception.class)
     @Override
     public void update(Emp emp) {
+        // 【安全加固·防越权】强制把密码置 null:
+        //   PUT /emps 是"修改员工资料"接口,若不处理,任何登录用户只要在请求体里塞 password
+        //   就能重置他人密码。置 null 后 MP 的 updateById 只更新非 null 字段,
+        //   拼出的 SQL 根本不含 password 列 —— 修改资料无法改动密码。
+        //   改密码只能走 PUT /emps/updatePwd(校验旧密码 + token 确定本人)。
+        emp.setPassword(null);
+
         // 1. 修改员工基本信息: 父类 updateById 自动只更新非 null 字段
         emp.setUpdateTime(LocalDateTime.now());
         this.updateById(emp);
@@ -175,19 +193,65 @@ public class EmpServiceImpl extends ServiceImpl<EmpMapper, Emp> implements EmpSe
      */
     @Override
     public LoginInfo login(Emp emp) {
-        // 登录:保持 binary 大小写敏感查询
-        Emp e = empMapper.selectByUsernamAndPassword(emp);
-        if (e != null) {
-            log.info("登录成功，员工: {}", e.getName());
-            // 生成 JWT 令牌
-            Map<String, Object> claims = new HashMap<>();
-            claims.put("id", e.getId());
-            claims.put("username", e.getUsername());
-            claims.put("name", e.getName());
-            String token = JwtUtils.generateJwt(claims);
-            return new LoginInfo(e.getId(), e.getUsername(), e.getName(), token);
+        // 【入参先校验】用户名/密码为空直接当登录失败,不打库
+        if (emp == null || emp.getUsername() == null || emp.getUsername().isBlank()
+                || emp.getPassword() == null || emp.getPassword().isEmpty()) {
+            return null;
         }
-        return null;
+        final String rawPassword = emp.getPassword();
+
+        // ========== 【安全加固】登录流程改造 ==========
+        // 1. 只按用户名查(binary 大小写敏感),取出库里的密码存储值(PBKDF2 哈希 或 老明文)
+        Emp e = empMapper.selectByUsername(emp.getUsername());
+        // 2. Java 侧校验:PasswordUtils 同时支持老明文 123456 与新 PBKDF2 哈希。
+        //    用户不存在 / 密码错误统一返回 null,不向调用方泄露"到底哪一项错了",防账号枚举。
+        if (e == null || !PasswordUtils.matches(rawPassword, e.getPassword())) {
+            log.warn("登录失败，用户名或密码错误: {}", emp.getUsername());
+            return null;
+        }
+
+        // 3. 【平滑迁移】老明文 / 低迭代参数 -> 登录成功的这一刻换成 PBKDF2 哈希
+        upgradePasswordIfNeeded(e, rawPassword);
+
+        log.info("登录成功，员工: {}", e.getName());
+        // 4. 生成 JWT 令牌(带 issuer=yunmo-edu)
+        Map<String, Object> claims = new HashMap<>();
+        claims.put("id", e.getId());
+        claims.put("username", e.getUsername());
+        claims.put("name", e.getName());
+        String token = JwtUtils.generateJwt(claims);
+        return new LoginInfo(e.getId(), e.getUsername(), e.getName(), token);
+    }
+
+    /**
+     * 登录成功后按需把密码升级为当前默认参数的 PBKDF2 哈希
+     *
+     * 【为何放在登录时】只有这一刻同时掌握"明文密码"与"库里的旧存储值":
+     *   PBKDF2 是不可逆的,无法从旧哈希反推出明文再重算,
+     *   所以必须用本次登录输入的明文重新编码。这样老账号(库里明文 123456)
+     *   第一次登录就会自动完成迁移,无需强制改密、无需停机刷数据。
+     * 【失败不影响登录】升级属于安全增强,写库失败只记 warn,用户照常拿到 token。
+     *
+     * @param e           已通过密码校验的员工(含 id/username/旧 password 存储值)
+     * @param rawPassword 本次登录输入的明文密码
+     */
+    void upgradePasswordIfNeeded(Emp e, String rawPassword) {
+        if (e == null || e.getId() == null || rawPassword == null
+                || !PasswordUtils.needsUpgrade(e.getPassword())) {
+            return;
+        }
+        try {
+            LambdaUpdateWrapper<Emp> wrapper = new LambdaUpdateWrapper<>();
+            wrapper.eq(Emp::getId, e.getId())
+                    .set(Emp::getPassword, PasswordUtils.encode(rawPassword))
+                    .set(Emp::getUpdateTime, LocalDateTime.now());
+            this.update(wrapper);
+            // 同步内存中的对象,避免同一请求后续逻辑拿到旧值
+            e.setPassword(PasswordUtils.encode(rawPassword));
+            log.info("已将员工 [{}] 的密码升级为 PBKDF2 哈希", e.getUsername());
+        } catch (Exception ex) {
+            log.warn("密码哈希升级失败(不影响本次登录): {}", ex.getMessage());
+        }
     }
 
     /**
@@ -205,18 +269,22 @@ public class EmpServiceImpl extends ServiceImpl<EmpMapper, Emp> implements EmpSe
         if (e == null) {
             return -1; // 员工不存在
         }
-        // 2. 校验旧密码
-        // 【注意】密码在库里是明文存储,这里是明文 equals 比对(教学项目简化,未做 BCrypt/MD5+盐)
-        if (!e.getPassword().equals(oldPwd)) {
+        // 2. 校验旧密码:PasswordUtils 兼容老明文 123456 与 PBKDF2 哈希
+        if (!PasswordUtils.matches(oldPwd, e.getPassword())) {
             return 0; // 旧密码错误
+        }
+        // 【参数校验】新密码不能为空(由 GlobalExceptionHandler 转成友好提示)
+        if (newPwd == null || newPwd.isBlank()) {
+            throw new IllegalArgumentException("新密码不能为空");
         }
         // ========== 【改造核心3】改密码 ==========
         // 用 LambdaUpdateWrapper 构造 SET / WHERE:
         // UPDATE emp SET password = ?, update_time = now() WHERE id = ?
+        // 【安全加固】写入 PBKDF2 哈希(每次随机盐),库里不再保存明文
         LambdaUpdateWrapper<Emp> wrapper = new LambdaUpdateWrapper<>();
-        wrapper.eq(Emp::getId, id)                                  // WHERE id = ?
-              .set(Emp::getPassword, newPwd)                        // SET password = ?
-              .set(Emp::getUpdateTime, LocalDateTime.now());        // SET update_time
+        wrapper.eq(Emp::getId, id)                                   // WHERE id = ?
+              .set(Emp::getPassword, PasswordUtils.encode(newPwd))    // SET password = 哈希
+              .set(Emp::getUpdateTime, LocalDateTime.now());         // SET update_time
         this.update(wrapper); // 父类 update(Wrapper) 执行
 
         return 1; // 修改成功

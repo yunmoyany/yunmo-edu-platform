@@ -2,9 +2,11 @@ package com.yunmo.edu.pojo;
 
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import lombok.ToString;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -21,12 +23,25 @@ import java.util.List;
 @Data
 @AllArgsConstructor
 @NoArgsConstructor
+// @ToString(exclude = "password"): 日志/异常里打印 Emp 时不输出密码(脱敏)
+@ToString(exclude = "password")
 // @TableName: 指定表名(不加 MP 也能按类名推断,显式写出更清晰)
 @TableName("emp")
 public class Emp {
     private Integer id; //ID,主键
     private String username; //用户名
-    private String password; //密码
+
+    /**
+     * 密码
+     *
+     * 【安全说明】@JsonProperty(access = WRITE_ONLY):
+     *   1. 反序列化(前端 -> 后端)照常接收,登录/新增员工不受影响;
+     *   2. 序列化(后端 -> 前端)时永远不输出 password 字段,
+     *      因此 GET /emps/{id}、GET /emps、以及 LogAspect 记录的 operate_log.methodParams
+     *      都不会再把密码(哪怕是哈希串)泄露给浏览器或落进日志表。
+     */
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    private String password; //密码(PBKDF2 哈希串)
     private String name; //姓名
     private Integer gender; //性别, 1:男, 2:女
     private String phone; //手机号

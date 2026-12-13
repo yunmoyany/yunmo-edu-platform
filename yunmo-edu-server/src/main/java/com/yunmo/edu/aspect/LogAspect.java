@@ -17,6 +17,7 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.time.LocalDateTime;
 import java.util.Arrays;
+import java.util.regex.Pattern;
 
 /**
  * 操作日志切面: 拦截 Controller 方法, 自动记录操作日志
@@ -36,6 +37,20 @@ public class LogAspect {
     private LogMapper logMapper;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    /**
+     * 敏感字段脱敏正则:把 "password":"xxx" / "oldPwd":"xxx" / "newPwd":"xxx"
+     * 这类 JSON 键值中的值替换成 ******,作为"脱敏"的最后一道兜底。
+     *
+     * 【为什么还需要它】Emp.password 已加 @JsonProperty(WRITE_ONLY) 与 @ToString(exclude),
+     *   但 Controller 入参还可能是 Map<String,String>(如 updatePwd 的 oldPwd/newPwd),
+     *   或以后新增的别的带密码字段,用正则统一兜住,不依赖逐个实体加注解。
+     */
+    private static final Pattern SENSITIVE_FIELD = Pattern.compile(
+            "(?i)(\"(?:password|oldPwd|newPwd|pwd|confirmPwd|accessKeySecret|accessKeyId)\"\\s*:\\s*)\"[^\"]*\"");
+
+    /** 敏感字段名(小写),用于 Map / 字符串形式的兜底判断 */
+    private static final String MASK = "\"******\"";
 
     /**
      * 环绕通知: 拦截 controller 包下所有方法(排除登录、日志查询、修改密码-避免密码入库)
@@ -93,16 +108,33 @@ public class LogAspect {
     }
 
     /**
-     * 参数/返回值转 JSON; 失败时退回 toString; 超长截断
+     * 参数/返回值转 JSON; 失败时退回 toString; 脱敏 + 超长截断
      */
     private String toJson(Object obj) {
         if (obj == null) return null;
         try {
             String json = objectMapper.writeValueAsString(obj);
+            json = maskSensitive(json);
             return json.length() > 2000 ? json.substring(0, 2000) : json;
         } catch (Exception e) {
-            String s = Arrays.toString(new Object[]{obj});
+            String s = maskSensitive(Arrays.toString(new Object[]{obj}));
             return s.length() > 2000 ? s.substring(0, 2000) : s;
         }
+    }
+
+    /**
+     * 把 JSON 串重敏感字段的值替换为 ******(密码/密钥永不入库)
+     *
+     * @param text 原始文本(JSON 或 toString 结果)
+     * @return 脱敏后的文本
+     */
+    static String maskSensitive(String text) {
+        if (text == null || text.isEmpty()) {
+            return text;
+        }
+        // 正则里的 "password":"..." 形式(JSON)
+        String masked = SENSITIVE_FIELD.matcher(text).replaceAll("$1" + MASK);
+        // toString 形式:password=xxx / oldPwd=xxx(直到空格或逗号或括号结束)
+        return masked.replaceAll("(?i)((?:password|oldPwd|newPwd|pwd|confirmPwd)=)[^,\\)\\]}\\s]+", "$1******");
     }
 }

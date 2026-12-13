@@ -37,6 +37,8 @@ public class EmpController {
 
     /**
      * 分页查询
+     * 【安全加固】page/pageSize 的边界夹紧在 EmpServiceImpl.page 中统一处理
+     *            (page>=1、1<=pageSize<=100)。
      */
     @GetMapping
     public Result page(EmpQueryParam empQueryParam){
@@ -57,10 +59,12 @@ public class EmpController {
 
     /**
      * 新增员工
+     * 【脱敏】日志只打用户名/姓名,不打印整个 emp(请求体里可能带明文密码);
+     *         真正的密码哈希由 EmpServiceImpl.save 内部完成。
      */
     @PostMapping
     public Result save(@RequestBody Emp emp) throws Exception {
-        log.info("新增员工: {}", emp);
+        log.info("新增员工: username={}, name={}", emp.getUsername(), emp.getName());
         empService.save(emp);
         return Result.success();
     }
@@ -99,16 +103,21 @@ public class EmpController {
 
     /**
      * 修改员工
+     * 【脱敏】日志只打 id/姓名;密码在本接口被 EmpServiceImpl.update 强制置 null,
+     *         即便前端恶意传入也无法生效。
      */
     @PutMapping
     public Result update(@RequestBody Emp emp){
-        log.info("修改员工: {}", emp);
+        log.info("修改员工: id={}, name={}", emp.getId(), emp.getName());
         empService.update(emp);
         return Result.success();
     }
 
     /**
      * 修改密码(员工修改自己): 校验旧密码 + 更新新密码
+     *
+     * 【脱敏】oldPwd/newPwd 绝不进日志;只记录"谁在改密码"
+     *         (LogAspect 也已在切点上排除本方法,不会把密码写进 operate_log)。
      */
     @PutMapping("/updatePwd")
     public Result updatePwd(@RequestBody Map<String, String> params,

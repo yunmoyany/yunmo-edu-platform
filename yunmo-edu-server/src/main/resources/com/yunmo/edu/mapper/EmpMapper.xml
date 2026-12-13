@@ -90,6 +90,18 @@
         where e.id = #{id}
     </select>
 
+    <!-- ========== 登录:按用户名查询(binary 大小写敏感) ==========
+         selectByUsername(@Param username String)
+         只取登录需要的 4 列;password 是为了交给 PasswordUtils.matches 校验(PBKDF2/老明文兼容)。
+         不用 select * :避免把无关字段(薪资/手机号…)读进内存。 -->
+    <select id="selectByUsername" resultType="com.yunmo.edu.pojo.Emp">
+        select id, username, name, password
+        from emp
+        <!-- binary:让用户名比较区分大小写,防止 "Admin" 冒充 "admin" -->
+        where username = binary #{username}
+        limit 1
+    </select>
+
     <!-- ========== 统计员工职位人数(分组合计) ========== -->
     <!-- 返回 [{pos=职位名, num=人数}],由 ReportServiceImpl 拆成两个数组给 ECharts -->
     <select id="countEmpJobData" resultType="java.util.Map">

@@ -31,7 +31,10 @@ public class LoginInfoController {
     */
     @PostMapping("/login")
     public Result login(@RequestBody Emp emp){
-        log.info("登录{}",emp);
+        // 【脱敏】日志里只打印用户名,绝不拼接整个 Emp(其中含明文密码)。
+        //   另外 Emp.password 已加 @JsonProperty(WRITE_ONLY),即使打 toString 也会被 @ToString(exclude) 剔除,
+        //   这里是第一道防线:从源头上就不把密码交给日志框架。
+        log.info("登录请求，用户名: {}", emp == null ? null : emp.getUsername());
         LoginInfo info = empService.login(emp);
         if(info!=null){
             return Result.success(info);

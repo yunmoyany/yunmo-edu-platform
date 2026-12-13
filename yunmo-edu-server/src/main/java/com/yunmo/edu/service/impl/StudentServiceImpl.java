@@ -14,6 +14,7 @@ import com.yunmo.edu.pojo.PageResult;
 import com.yunmo.edu.pojo.Student;
 import com.yunmo.edu.pojo.StudentQueryParam;
 import com.yunmo.edu.service.StudentService;
+import com.yunmo.edu.utils.PageUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -41,7 +42,10 @@ public class StudentServiceImpl extends ServiceImpl<StudentMapper, Student> impl
     public PageResult<Student> page(StudentQueryParam queryParam) {
         // ========== 【改造核心】PageHelper -> MP 分页 ==========
         // 1. 创建分页对象(页码 + 每页条数)
-        Page<Student> page = new Page<>(queryParam.getPage(), queryParam.getPageSize());
+        //    【安全加固】边界夹紧:page>=1、1<=pageSize<=100
+        Page<Student> page = new Page<>(
+                PageUtils.normalizePage(queryParam.getPage()),
+                PageUtils.normalizePageSize(queryParam.getPageSize()));
 
         // 2. 调用 XML 里的 selectPage 联表查询(IPage 自动分页 + COUNT)
         IPage<Student> result = studentMapper.selectPage(page, queryParam);

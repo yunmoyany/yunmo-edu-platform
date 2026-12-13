@@ -11,6 +11,7 @@ import com.yunmo.edu.mapper.LogMapper;
 import com.yunmo.edu.pojo.OperateLog;
 import com.yunmo.edu.pojo.PageResult;
 import com.yunmo.edu.service.LogService;
+import com.yunmo.edu.utils.PageUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -36,7 +37,9 @@ public class LogServiceImpl extends ServiceImpl<LogMapper, OperateLog> implement
     public PageResult<OperateLog> page(Integer page, Integer pageSize) {
         // ========== 【改造核心】PageHelper -> MP 分页 ==========
         // 1. 创建分页对象
-        Page<OperateLog> pageObj = new Page<>(page, pageSize);
+        // 【安全加固】边界夹紧:page>=1、1<=pageSize<=100
+        Page<OperateLog> pageObj = new Page<>(
+                PageUtils.normalizePage(page), PageUtils.normalizePageSize(pageSize));
 
         // 2. 调用 XML 里的 selectPage 联表查询(IPage 自动分页 + COUNT)
         IPage<OperateLog> result = logMapper.selectPage(pageObj);
